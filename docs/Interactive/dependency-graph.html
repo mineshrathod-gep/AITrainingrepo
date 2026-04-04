@@ -1,0 +1,769 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Express.js Dependency Graph</title>
+  <script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      background: #0d1117;
+      color: #e6edf3;
+      height: 100vh;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    header {
+      padding: 12px 20px;
+      background: #161b22;
+      border-bottom: 1px solid #30363d;
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      flex-shrink: 0;
+    }
+
+    header h1 {
+      font-size: 16px;
+      font-weight: 600;
+      color: #58a6ff;
+    }
+
+    .legend {
+      display: flex;
+      gap: 16px;
+      margin-left: auto;
+      font-size: 12px;
+    }
+
+    .legend-item {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+      padding: 4px 8px;
+      border-radius: 6px;
+      border: 1px solid transparent;
+      transition: background 0.15s, opacity 0.15s, border-color 0.15s;
+      user-select: none;
+    }
+
+    .legend-item:hover { background: #21262d; }
+
+    .legend-item.hidden-group {
+      opacity: 0.4;
+      border-color: #30363d;
+      text-decoration: line-through;
+    }
+
+    .legend-dot {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+
+    .controls {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+
+    button {
+      background: #21262d;
+      color: #e6edf3;
+      border: 1px solid #30363d;
+      border-radius: 6px;
+      padding: 4px 12px;
+      font-size: 12px;
+      cursor: pointer;
+      transition: background 0.15s;
+    }
+
+    button:hover { background: #30363d; }
+
+    #main {
+      flex: 1;
+      display: flex;
+      overflow: hidden;
+    }
+
+    #graph { flex: 1; }
+
+    svg { width: 100%; height: 100%; }
+
+    #sidebar {
+      width: 260px;
+      background: #161b22;
+      border-left: 1px solid #30363d;
+      padding: 16px;
+      overflow-y: auto;
+      font-size: 13px;
+      flex-shrink: 0;
+    }
+
+    #sidebar h2 {
+      font-size: 13px;
+      font-weight: 600;
+      color: #8b949e;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      margin-bottom: 12px;
+    }
+
+    #node-detail h3 {
+      font-size: 15px;
+      font-weight: 600;
+      margin-bottom: 8px;
+      word-break: break-all;
+    }
+
+    #node-detail .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 12px;
+      font-size: 11px;
+      font-weight: 600;
+      margin-bottom: 12px;
+    }
+
+    .badge-core    { background: #1f6feb; color: #fff; }
+    .badge-router  { background: #388bfd22; color: #58a6ff; border: 1px solid #388bfd; }
+    .badge-npm     { background: #2ea04326; color: #3fb950; border: 1px solid #2ea04380; }
+    .badge-builtin { background: #9e6a0326; color: #d29922; border: 1px solid #9e6a0380; }
+
+    .dep-section { margin-top: 12px; }
+    .dep-section h4 { font-size: 11px; color: #8b949e; text-transform: uppercase; margin-bottom: 6px; }
+    .dep-list { list-style: none; }
+    .dep-list li {
+      padding: 3px 0;
+      color: #79c0ff;
+      font-size: 12px;
+      cursor: pointer;
+      transition: color 0.1s;
+    }
+    .dep-list li:hover { color: #fff; text-decoration: underline; }
+
+    .placeholder {
+      color: #484f58;
+      font-size: 12px;
+      margin-top: 8px;
+    }
+
+    .link {
+      stroke-opacity: 0.5;
+      transition: stroke-opacity 0.2s;
+    }
+
+    .link.highlighted { stroke-opacity: 1; }
+    .link.dimmed      { stroke-opacity: 0.05; }
+
+    .node circle {
+      cursor: pointer;
+      stroke-width: 2;
+      transition: r 0.15s, filter 0.15s;
+    }
+
+    .node.dimmed circle { opacity: 0.15; }
+    .node.dimmed text   { opacity: 0.1; }
+
+    .node.hidden-node { display: none; }
+    .link.hidden-link { display: none; }
+
+    .node text {
+      pointer-events: none;
+      user-select: none;
+      font-size: 11px;
+      fill: #e6edf3;
+      text-shadow: 0 1px 3px #0d1117, 0 0 6px #0d1117;
+    }
+
+    .node.selected circle {
+      filter: drop-shadow(0 0 6px currentColor);
+    }
+
+    #search-box {
+      margin-bottom: 12px;
+    }
+
+    #search-box input {
+      width: 100%;
+      background: #0d1117;
+      border: 1px solid #30363d;
+      border-radius: 6px;
+      padding: 6px 10px;
+      color: #e6edf3;
+      font-size: 13px;
+      outline: none;
+    }
+
+    #search-box input:focus { border-color: #58a6ff; }
+
+    .stats {
+      display: flex;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-top: 4px;
+    }
+
+    .stat {
+      background: #21262d;
+      border: 1px solid #30363d;
+      border-radius: 6px;
+      padding: 6px 10px;
+      text-align: center;
+      min-width: 60px;
+    }
+
+    .stat-value { font-size: 18px; font-weight: 700; color: #58a6ff; }
+    .stat-label { font-size: 10px; color: #8b949e; margin-top: 2px; }
+
+    #ctx-menu {
+      position: fixed;
+      background: #161b22;
+      border: 1px solid #30363d;
+      border-radius: 8px;
+      padding: 4px 0;
+      font-size: 13px;
+      z-index: 20;
+      min-width: 160px;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.5);
+      display: none;
+    }
+
+    #ctx-menu .ctx-item {
+      padding: 7px 14px;
+      cursor: pointer;
+      transition: background 0.1s;
+      color: #e6edf3;
+    }
+
+    #ctx-menu .ctx-item:hover { background: #21262d; }
+    #ctx-menu .ctx-item.danger { color: #f85149; }
+    #ctx-menu hr { border: none; border-top: 1px solid #30363d; margin: 4px 0; }
+
+    #tooltip {
+      position: fixed;
+      background: #161b22;
+      border: 1px solid #30363d;
+      border-radius: 8px;
+      padding: 8px 12px;
+      font-size: 12px;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.15s;
+      z-index: 10;
+      max-width: 200px;
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>Express.js — Dependency Graph</h1>
+  <div class="legend" title="Click to toggle group visibility">
+    <div class="legend-item" data-group="core">    <div class="legend-dot" style="background:#1f6feb"></div> Core lib</div>
+    <div class="legend-item" data-group="router">  <div class="legend-dot" style="background:#388bfd"></div> Router</div>
+    <div class="legend-item" data-group="npm">     <div class="legend-dot" style="background:#3fb950"></div> npm package</div>
+    <div class="legend-item" data-group="builtin"> <div class="legend-dot" style="background:#d29922"></div> Node built-in</div>
+  </div>
+  <div class="controls">
+    <button id="btn-show-all">Show all</button>
+    <button id="btn-reset">Reset zoom</button>
+    <button id="btn-freeze">Freeze layout</button>
+  </div>
+</header>
+
+<div id="main">
+  <div id="graph"></div>
+  <div id="sidebar">
+    <div id="search-box">
+      <input id="search" type="text" placeholder="Search nodes…" />
+    </div>
+    <h2>Overview</h2>
+    <div class="stats">
+      <div class="stat"><div class="stat-value" id="stat-nodes">0</div><div class="stat-label">Nodes</div></div>
+      <div class="stat"><div class="stat-value" id="stat-edges">0</div><div class="stat-label">Edges</div></div>
+      <div class="stat"><div class="stat-value" id="stat-npm">0</div><div class="stat-label">npm deps</div></div>
+    </div>
+    <div style="margin-top:20px" id="node-detail">
+      <p class="placeholder">Click a node to inspect its dependencies.</p>
+    </div>
+  </div>
+</div>
+
+<div id="ctx-menu">
+  <div class="ctx-item" id="ctx-hide-node">Hide this node</div>
+  <div class="ctx-item" id="ctx-hide-group">Hide group</div>
+  <hr>
+  <div class="ctx-item" id="ctx-show-all">Show all hidden</div>
+</div>
+<div id="tooltip"></div>
+
+<script>
+// ─── Graph data ──────────────────────────────────────────────────────────────
+
+const nodes = [
+  // Core lib files
+  { id: 'express.js',     group: 'core',    label: 'express.js',     desc: 'Factory — creates app instances, exports middleware constructors' },
+  { id: 'application.js', group: 'core',    label: 'application.js', desc: 'App prototype — settings, mounting, routing, rendering' },
+  { id: 'request.js',     group: 'core',    label: 'request.js',     desc: 'Extends IncomingMessage with helpers (params, query, headers…)' },
+  { id: 'response.js',    group: 'core',    label: 'response.js',    desc: 'Extends ServerResponse with helpers (send, json, redirect…)' },
+  { id: 'utils.js',       group: 'core',    label: 'utils.js',       desc: 'Shared utility functions used across the framework' },
+  { id: 'view.js',        group: 'core',    label: 'view.js',        desc: 'Template engine resolution and rendering' },
+  // Router
+  { id: 'router',         group: 'router',  label: 'router (npm)',   desc: 'External router package used by express.js and application.js' },
+  // npm packages
+  { id: 'body-parser',        group: 'npm', label: 'body-parser' },
+  { id: 'merge-descriptors',  group: 'npm', label: 'merge-descriptors' },
+  { id: 'serve-static',       group: 'npm', label: 'serve-static' },
+  { id: 'finalhandler',       group: 'npm', label: 'finalhandler' },
+  { id: 'debug',              group: 'npm', label: 'debug' },
+  { id: 'once',               group: 'npm', label: 'once' },
+  { id: 'accepts',            group: 'npm', label: 'accepts' },
+  { id: 'type-is',            group: 'npm', label: 'type-is' },
+  { id: 'fresh',              group: 'npm', label: 'fresh' },
+  { id: 'range-parser',       group: 'npm', label: 'range-parser' },
+  { id: 'parseurl',           group: 'npm', label: 'parseurl' },
+  { id: 'proxy-addr',         group: 'npm', label: 'proxy-addr' },
+  { id: 'content-disposition',group: 'npm', label: 'content-disposition' },
+  { id: 'http-errors',        group: 'npm', label: 'http-errors' },
+  { id: 'depd',               group: 'npm', label: 'depd' },
+  { id: 'encodeurl',          group: 'npm', label: 'encodeurl' },
+  { id: 'escape-html',        group: 'npm', label: 'escape-html' },
+  { id: 'on-finished',        group: 'npm', label: 'on-finished' },
+  { id: 'mime-types',         group: 'npm', label: 'mime-types' },
+  { id: 'statuses',           group: 'npm', label: 'statuses' },
+  { id: 'cookie-signature',   group: 'npm', label: 'cookie-signature' },
+  { id: 'cookie',             group: 'npm', label: 'cookie' },
+  { id: 'send',               group: 'npm', label: 'send' },
+  { id: 'vary',               group: 'npm', label: 'vary' },
+  { id: 'content-type',       group: 'npm', label: 'content-type' },
+  { id: 'etag',               group: 'npm', label: 'etag' },
+  { id: 'qs',                 group: 'npm', label: 'qs' },
+  // Node built-ins
+  { id: 'node:events',      group: 'builtin', label: 'node:events' },
+  { id: 'node:http',        group: 'builtin', label: 'node:http' },
+  { id: 'node:path',        group: 'builtin', label: 'node:path' },
+  { id: 'node:buffer',      group: 'builtin', label: 'node:buffer' },
+  { id: 'node:net',         group: 'builtin', label: 'node:net' },
+  { id: 'node:querystring', group: 'builtin', label: 'node:querystring' },
+  { id: 'node:fs',          group: 'builtin', label: 'node:fs' },
+];
+
+const links = [
+  // express.js → ...
+  { source: 'express.js', target: 'body-parser' },
+  { source: 'express.js', target: 'node:events' },
+  { source: 'express.js', target: 'merge-descriptors' },
+  { source: 'express.js', target: 'application.js' },
+  { source: 'express.js', target: 'router' },
+  { source: 'express.js', target: 'request.js' },
+  { source: 'express.js', target: 'response.js' },
+  { source: 'express.js', target: 'serve-static' },
+  // application.js → ...
+  { source: 'application.js', target: 'finalhandler' },
+  { source: 'application.js', target: 'debug' },
+  { source: 'application.js', target: 'view.js' },
+  { source: 'application.js', target: 'node:http' },
+  { source: 'application.js', target: 'utils.js' },
+  { source: 'application.js', target: 'node:path' },
+  { source: 'application.js', target: 'once' },
+  { source: 'application.js', target: 'router' },
+  // request.js → ...
+  { source: 'request.js', target: 'accepts' },
+  { source: 'request.js', target: 'node:net' },
+  { source: 'request.js', target: 'type-is' },
+  { source: 'request.js', target: 'node:http' },
+  { source: 'request.js', target: 'fresh' },
+  { source: 'request.js', target: 'range-parser' },
+  { source: 'request.js', target: 'parseurl' },
+  { source: 'request.js', target: 'proxy-addr' },
+  // response.js → ...
+  { source: 'response.js', target: 'content-disposition' },
+  { source: 'response.js', target: 'http-errors' },
+  { source: 'response.js', target: 'depd' },
+  { source: 'response.js', target: 'encodeurl' },
+  { source: 'response.js', target: 'escape-html' },
+  { source: 'response.js', target: 'node:http' },
+  { source: 'response.js', target: 'on-finished' },
+  { source: 'response.js', target: 'mime-types' },
+  { source: 'response.js', target: 'node:path' },
+  { source: 'response.js', target: 'statuses' },
+  { source: 'response.js', target: 'cookie-signature' },
+  { source: 'response.js', target: 'utils.js' },
+  { source: 'response.js', target: 'cookie' },
+  { source: 'response.js', target: 'send' },
+  { source: 'response.js', target: 'vary' },
+  { source: 'response.js', target: 'node:buffer' },
+  // utils.js → ...
+  { source: 'utils.js', target: 'node:http' },
+  { source: 'utils.js', target: 'content-type' },
+  { source: 'utils.js', target: 'etag' },
+  { source: 'utils.js', target: 'mime-types' },
+  { source: 'utils.js', target: 'proxy-addr' },
+  { source: 'utils.js', target: 'qs' },
+  { source: 'utils.js', target: 'node:querystring' },
+  { source: 'utils.js', target: 'node:buffer' },
+  // view.js → ...
+  { source: 'view.js', target: 'debug' },
+  { source: 'view.js', target: 'node:path' },
+  { source: 'view.js', target: 'node:fs' },
+];
+
+// ─── Colour palette ──────────────────────────────────────────────────────────
+
+const colour = {
+  core:    '#1f6feb',
+  router:  '#388bfd',
+  npm:     '#3fb950',
+  builtin: '#d29922',
+};
+
+const strokeColour = {
+  core:    '#58a6ff',
+  router:  '#79c0ff',
+  npm:     '#56d364',
+  builtin: '#e3b341',
+};
+
+// ─── D3 setup ────────────────────────────────────────────────────────────────
+
+const container = document.getElementById('graph');
+const W = () => container.clientWidth;
+const H = () => container.clientHeight;
+
+const svg = d3.select('#graph')
+  .append('svg')
+  .attr('width', '100%')
+  .attr('height', '100%');
+
+// Zoom layer
+const g = svg.append('g');
+
+const zoom = d3.zoom()
+  .scaleExtent([0.2, 4])
+  .on('zoom', e => g.attr('transform', e.transform));
+
+svg.call(zoom);
+
+// Arrow markers
+const defs = svg.append('defs');
+
+['core','router','npm','builtin'].forEach(grp => {
+  defs.append('marker')
+    .attr('id', `arrow-${grp}`)
+    .attr('viewBox', '0 -5 10 10')
+    .attr('refX', 22)
+    .attr('refY', 0)
+    .attr('markerWidth', 6)
+    .attr('markerHeight', 6)
+    .attr('orient', 'auto')
+    .append('path')
+    .attr('d', 'M0,-5L10,0L0,5')
+    .attr('fill', strokeColour[grp])
+    .attr('opacity', 0.7);
+});
+
+// ─── Simulation ──────────────────────────────────────────────────────────────
+
+const nodeById = new Map(nodes.map(n => [n.id, n]));
+
+// Pre-compute degree
+const degree = new Map(nodes.map(n => [n.id, 0]));
+links.forEach(l => {
+  degree.set(l.source, (degree.get(l.source) || 0) + 1);
+  degree.set(l.target, (degree.get(l.target) || 0) + 1);
+});
+
+const nodeRadius = d => {
+  const grp = d.group;
+  const base = grp === 'core' ? 18 : grp === 'router' ? 16 : grp === 'builtin' ? 13 : 11;
+  return base + Math.sqrt(degree.get(d.id) || 0) * 2;
+};
+
+const sim = d3.forceSimulation(nodes)
+  .force('link',   d3.forceLink(links).id(d => d.id).distance(d => {
+    const sg = nodeById.get(d.source.id || d.source)?.group;
+    const tg = nodeById.get(d.target.id || d.target)?.group;
+    if (sg === 'core' && tg === 'core') return 120;
+    if (sg === 'core' && tg === 'npm')  return 160;
+    return 130;
+  }).strength(0.4))
+  .force('charge', d3.forceManyBody().strength(d => d.group === 'core' ? -600 : -200))
+  .force('center', d3.forceCenter(W() / 2, H() / 2))
+  .force('collide', d3.forceCollide(d => nodeRadius(d) + 8));
+
+// ─── Render links ────────────────────────────────────────────────────────────
+
+const linkSel = g.append('g').attr('class', 'links')
+  .selectAll('line')
+  .data(links)
+  .join('line')
+  .attr('class', 'link')
+  .attr('stroke', d => {
+    const sg = nodeById.get(d.source.id || d.source)?.group || 'npm';
+    return strokeColour[sg];
+  })
+  .attr('stroke-width', 1.5)
+  .attr('marker-end', d => {
+    const sg = nodeById.get(d.source.id || d.source)?.group || 'npm';
+    return `url(#arrow-${sg})`;
+  });
+
+// ─── Render nodes ────────────────────────────────────────────────────────────
+
+const nodeSel = g.append('g').attr('class', 'nodes')
+  .selectAll('g')
+  .data(nodes)
+  .join('g')
+  .attr('class', 'node')
+  .call(d3.drag()
+    .on('start', (e, d) => { if (!e.active) sim.alphaTarget(0.3).restart(); d.fx = d.x; d.fy = d.y; })
+    .on('drag',  (e, d) => { d.fx = e.x; d.fy = e.y; })
+    .on('end',   (e, d) => { if (!e.active) sim.alphaTarget(0); if (!frozen) { d.fx = null; d.fy = null; } })
+  );
+
+nodeSel.append('circle')
+  .attr('r', nodeRadius)
+  .attr('fill', d => colour[d.group])
+  .attr('stroke', d => strokeColour[d.group])
+  .attr('stroke-width', 2);
+
+nodeSel.append('text')
+  .attr('dy', d => nodeRadius(d) + 13)
+  .attr('text-anchor', 'middle')
+  .text(d => d.label);
+
+// ─── Simulation tick ─────────────────────────────────────────────────────────
+
+sim.on('tick', () => {
+  linkSel
+    .attr('x1', d => d.source.x)
+    .attr('y1', d => d.source.y)
+    .attr('x2', d => d.target.x)
+    .attr('y2', d => d.target.y);
+
+  nodeSel.attr('transform', d => `translate(${d.x},${d.y})`);
+});
+
+// ─── Interaction: click to inspect ───────────────────────────────────────────
+
+let selectedId = null;
+
+nodeSel.on('click', (e, d) => {
+  e.stopPropagation();
+  selectNode(d.id);
+});
+
+svg.on('click', () => clearSelection());
+
+function selectNode(id) {
+  selectedId = id;
+  const node = nodeById.get(id);
+
+  // Find neighbours
+  const outgoing = links.filter(l => (l.source.id || l.source) === id).map(l => l.target.id || l.target);
+  const incoming = links.filter(l => (l.target.id || l.target) === id).map(l => l.source.id || l.source);
+  const neighbours = new Set([id, ...outgoing, ...incoming]);
+
+  // Highlight
+  nodeSel
+    .classed('selected', d => d.id === id)
+    .classed('dimmed',   d => !neighbours.has(d.id));
+
+  linkSel
+    .classed('highlighted', d => (d.source.id || d.source) === id || (d.target.id || d.target) === id)
+    .classed('dimmed',      d => (d.source.id || d.source) !== id && (d.target.id || d.target) !== id);
+
+  // Sidebar
+  const badge = `<span class="badge badge-${node.group}">${node.group}</span>`;
+  const outHTML = outgoing.length
+    ? `<ul class="dep-list">${outgoing.map(t => `<li onclick="selectNode('${t}')">${nodeById.get(t)?.label || t}</li>`).join('')}</ul>`
+    : '<p class="placeholder">none</p>';
+  const inHTML = incoming.length
+    ? `<ul class="dep-list">${incoming.map(s => `<li onclick="selectNode('${s}')">${nodeById.get(s)?.label || s}</li>`).join('')}</ul>`
+    : '<p class="placeholder">none</p>';
+
+  document.getElementById('node-detail').innerHTML = `
+    <h3>${node.label}</h3>
+    ${badge}
+    ${node.desc ? `<p style="color:#8b949e;font-size:12px;margin-bottom:12px">${node.desc}</p>` : ''}
+    <div class="dep-section"><h4>Imports (${outgoing.length})</h4>${outHTML}</div>
+    <div class="dep-section"><h4>Imported by (${incoming.length})</h4>${inHTML}</div>
+  `;
+}
+
+function clearSelection() {
+  selectedId = null;
+  nodeSel.classed('selected', false).classed('dimmed', false);
+  linkSel.classed('highlighted', false).classed('dimmed', false);
+  document.getElementById('node-detail').innerHTML = '<p class="placeholder">Click a node to inspect its dependencies.</p>';
+}
+
+// ─── Show / Hide ─────────────────────────────────────────────────────────────
+
+const hiddenNodes  = new Set();   // individual node ids
+const hiddenGroups = new Set();   // group names
+
+function isHidden(d) {
+  return hiddenNodes.has(d.id) || hiddenGroups.has(d.group);
+}
+
+function isLinkHidden(l) {
+  const s = nodeById.get(l.source.id || l.source);
+  const t = nodeById.get(l.target.id || l.target);
+  return isHidden(s) || isHidden(t);
+}
+
+function applyVisibility() {
+  nodeSel.classed('hidden-node', d => isHidden(d));
+  linkSel.classed('hidden-link', l => isLinkHidden(l));
+
+  // Nudge sim so remaining nodes re-settle
+  sim.alpha(0.15).restart();
+
+  updateHiddenCount();
+}
+
+function updateHiddenCount() {
+  const count = nodes.filter(isHidden).length;
+  const btn = document.getElementById('btn-show-all');
+  btn.textContent = count > 0 ? `Show all (${count} hidden)` : 'Show all';
+  btn.style.borderColor = count > 0 ? '#f85149' : '#30363d';
+}
+
+function showAll() {
+  hiddenNodes.clear();
+  hiddenGroups.clear();
+  document.querySelectorAll('.legend-item').forEach(el => el.classList.remove('hidden-group'));
+  applyVisibility();
+  clearSelection();
+}
+
+// Group toggle via legend click
+document.querySelectorAll('.legend-item[data-group]').forEach(el => {
+  el.addEventListener('click', () => {
+    const grp = el.dataset.group;
+    if (hiddenGroups.has(grp)) {
+      hiddenGroups.delete(grp);
+      el.classList.remove('hidden-group');
+    } else {
+      hiddenGroups.add(grp);
+      el.classList.add('hidden-group');
+    }
+    applyVisibility();
+    clearSelection();
+  });
+});
+
+document.getElementById('btn-show-all').addEventListener('click', showAll);
+
+// ─── Right-click context menu ─────────────────────────────────────────────────
+
+const ctxMenu = document.getElementById('ctx-menu');
+let ctxTarget = null;
+
+nodeSel.on('contextmenu', (e, d) => {
+  e.preventDefault();
+  ctxTarget = d;
+  ctxMenu.style.left = e.clientX + 'px';
+  ctxMenu.style.top  = e.clientY + 'px';
+  ctxMenu.style.display = 'block';
+});
+
+document.addEventListener('click', () => { ctxMenu.style.display = 'none'; });
+document.addEventListener('contextmenu', e => {
+  if (!e.target.closest('.node')) ctxMenu.style.display = 'none';
+});
+
+document.getElementById('ctx-hide-node').addEventListener('click', () => {
+  if (!ctxTarget) return;
+  if (ctxTarget.id === selectedId) clearSelection();
+  hiddenNodes.add(ctxTarget.id);
+  applyVisibility();
+});
+
+document.getElementById('ctx-hide-group').addEventListener('click', () => {
+  if (!ctxTarget) return;
+  const grp = ctxTarget.group;
+  hiddenGroups.add(grp);
+  document.querySelector(`.legend-item[data-group="${grp}"]`)?.classList.add('hidden-group');
+  applyVisibility();
+  clearSelection();
+});
+
+document.getElementById('ctx-show-all').addEventListener('click', showAll);
+
+// ─── Tooltip ─────────────────────────────────────────────────────────────────
+
+const tooltip = document.getElementById('tooltip');
+
+nodeSel
+  .on('mouseenter', (e, d) => {
+    const out = links.filter(l => (l.source.id || l.source) === d.id).length;
+    const inc = links.filter(l => (l.target.id || l.target) === d.id).length;
+    tooltip.innerHTML = `<strong>${d.label}</strong><br>imports: ${out} &nbsp; imported by: ${inc}`;
+    tooltip.style.opacity = 1;
+  })
+  .on('mousemove', e => {
+    tooltip.style.left = (e.clientX + 12) + 'px';
+    tooltip.style.top  = (e.clientY - 28) + 'px';
+  })
+  .on('mouseleave', () => { tooltip.style.opacity = 0; });
+
+// ─── Controls ────────────────────────────────────────────────────────────────
+
+document.getElementById('btn-reset').addEventListener('click', () => {
+  svg.transition().duration(500).call(zoom.transform, d3.zoomIdentity);
+});
+
+let frozen = false;
+document.getElementById('btn-freeze').addEventListener('click', function () {
+  frozen = !frozen;
+  this.textContent = frozen ? 'Unfreeze layout' : 'Freeze layout';
+  if (frozen) {
+    nodes.forEach(d => { d.fx = d.x; d.fy = d.y; });
+    sim.stop();
+  } else {
+    nodes.forEach(d => { d.fx = null; d.fy = null; });
+    sim.alpha(0.3).restart();
+  }
+});
+
+// ─── Search ──────────────────────────────────────────────────────────────────
+
+document.getElementById('search').addEventListener('input', function () {
+  const q = this.value.toLowerCase().trim();
+  if (!q) { clearSelection(); return; }
+  const hit = nodes.find(n => n.id.toLowerCase().includes(q) || n.label.toLowerCase().includes(q));
+  if (hit) {
+    selectNode(hit.id);
+    // Pan to node
+    const t = d3.zoomTransform(svg.node());
+    const tx = W() / 2 - t.k * hit.x;
+    const ty = H() / 2 - t.k * hit.y;
+    svg.transition().duration(400).call(zoom.transform, d3.zoomIdentity.translate(tx, ty).scale(t.k));
+  }
+});
+
+// ─── Stats ───────────────────────────────────────────────────────────────────
+
+document.getElementById('stat-nodes').textContent = nodes.length;
+document.getElementById('stat-edges').textContent = links.length;
+document.getElementById('stat-npm').textContent   = nodes.filter(n => n.group === 'npm').length;
+
+// ─── Resize ──────────────────────────────────────────────────────────────────
+
+window.addEventListener('resize', () => {
+  sim.force('center', d3.forceCenter(W() / 2, H() / 2));
+  sim.alpha(0.1).restart();
+});
+</script>
+</body>
+</html>
